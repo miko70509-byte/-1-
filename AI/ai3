@@ -1,1 +1,124 @@
+Тест:
+создай Тест на проверку правильности решения этой задачи (def calculate_order_cost(items, prices, discount_percent, shipping_cost):
+    """Рассчитывает итоговую сумму заказа с учётом скидки и доставки.
 
+    Args:
+        items: словарь {товар: количество}.
+        prices: словарь {товар: цена за единицу}.
+        discount_percent: скидка в процентах (int или float, 0 если зоны нет в словаре скидок).
+        shipping_cost: фиксированная стоимость доставки.
+
+    Returns:
+        float: итоговая сумма с округлением до 2 знаков после запятой.
+
+    Raises:
+        KeyError: если товара нет в словаре цен.
+    """
+    goods_cost = sum(prices[item] * quantity for item, quantity in items.items())
+    discounted_cost = goods_cost * (1 - discount_percent / 100)
+    return round(discounted_cost + shipping_cost, 2)
+
+
+def allocate_stock(items, inventory):
+    """Проверяет наличие товаров и распределяет остатки склада.
+
+    Args:
+        items: словарь {товар: запрошенное количество}.
+        inventory: словарь {товар: остаток на складе}; мутируется —
+            остатки уменьшаются только на реально отгруженное количество.
+
+    Returns:
+        tuple: (shipped_items, missing_items) — два словаря
+            {товар: количество}: что удалось отгрузить и чего не хватило.
+    """
+    shipped_items = {}
+    missing_items = {}
+    for item, requested_quantity in items.items():
+        available = inventory.get(item, 0)
+        shipped = min(available, requested_quantity)
+        if shipped > 0:
+            inventory[item] = available - shipped
+            shipped_items[item] = shipped
+        if requested_quantity > shipped:
+            missing_items[item] = requested_quantity - shipped
+    return shipped_items, missing_items
+
+
+def process_orders(orders, inventory, prices, discounts, shipping_costs):
+    """Обрабатывает список заказов интернет-магазина.
+
+    Для каждого заказа рассчитывает сумму, проверяет склад и возвращает
+    итоговый отчёт. Остатки на складе обновляются только по реально
+    отгруженным товарам; при ошибке склад не меняется.
+
+    Args:
+        orders: список словарей с ключами order_id, items, customer_zone.
+        inventory: словарь {товар: остаток на складе}.
+        prices: словарь {товар: цена за единицу}.
+        discounts: словарь {зона: скидка в процентах}.
+        shipping_costs: словарь {зона: стоимость доставки}.
+
+    Returns:
+        list[dict]: отчёты по каждому заказу в порядке поступления.
+            Ключи отчёта: order_id, status ("fulfilled" | "partial" |
+            "rejected" | "error"), total_amount, shipped_items,
+            missing_items (только для partial).
+    """
+    results = []
+    for order in orders:
+        try:
+            order_id = order["order_id"]
+            items = order["items"]
+            zone = order["customer_zone"]
+            if not isinstance(items, dict):
+                raise TypeError("items должен быть словарём")
+            if any(not isinstance(quantity, int) or quantity <= 0
+                   for quantity in items.values()):
+                raise ValueError("количества должны быть целыми положительными числами")
+
+            # Неизвестный товар (нет ни в prices, ни в inventory) — ошибка.
+            if any(item not in prices or item not in inventory for item in items):
+                results.append({
+                    "order_id": order_id,
+                    "status": "error",
+                    "total_amount": 0.0,
+                    "shipped_items": {},
+                })
+                continue
+
+            shipped_items, missing_items = allocate_stock(items, inventory)
+            if not shipped_items:
+                # Товары известны, но на складе пусто — заказ отклонён.
+                results.append({
+                    "order_id": order_id,
+                    "status": "rejected",
+                    "total_amount": 0.0,
+                    "shipped_items": {},
+                })
+                continue
+
+            status = "partial" if missing_items else "fulfilled"
+            total_amount = calculate_order_cost(
+                shipped_items,
+                prices,
+                discounts.get(zone, 0),
+                shipping_costs.get(zone, 0.0),
+            )
+            report = {
+                "order_id": order_id,
+                "status": status,
+                "total_amount": total_amount,
+                "shipped_items": shipped_items,
+            }
+            if status == "partial":
+                report["missing_items"] = missing_items
+            results.append(report)
+        except (KeyError, TypeError, ValueError) as error:
+            results.append({
+                "order_id": order.get("order_id", "unknown") if isinstance(order, dict) else "unknown",
+                "status": "error",
+                "total_amount": 0.0,
+                "shipped_items": {},
+                "error_message": str(error),
+            })
+    return results)
